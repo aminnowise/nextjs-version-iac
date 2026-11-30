@@ -10,12 +10,6 @@ variable "node_image" {
   default     = "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
 }
 
-variable "hostname" {
-  description = "Hostname Rancher answers on. *.localhost resolves to the loopback address."
-  type        = string
-  default     = "rancher.localhost"
-}
-
 variable "rancher_version" {
   description = "Rancher chart version."
   type        = string
@@ -34,14 +28,20 @@ variable "traefik_version" {
   default     = "43.0.0"
 }
 
-variable "host_http_port" {
-  description = "Host port mapped to the node HTTP port 80. 8081 avoids a web server already using 80."
-  type        = number
-  default     = 8081
+variable "register_dev_cluster" {
+  description = "Register dev-cluster in Rancher and install the Rancher agent into it."
+  type        = bool
+  default     = true
 }
 
-variable "host_https_port" {
-  description = "Host port mapped to the node HTTPS port 443."
-  type        = number
-  default     = 8443
+variable "dev_cluster_name" {
+  description = "Name dev-cluster gets in Rancher."
+  type        = string
+  default     = "dev-cluster"
+}
+
+variable "dev_kubeconfig_path" {
+  description = "Kubeconfig of dev-cluster, written by the parent stack."
+  type        = string
+  default     = "../dev-cluster-config"
 }

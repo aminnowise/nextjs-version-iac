@@ -1,40 +1,49 @@
 # rancher
 
-Terraform stack that runs the community edition of Rancher on its own local kind cluster, next to the `dev-cluster` used by the version service.
+Terraform stack that runs the community edition of Rancher on its own local kind cluster and registers `dev-cluster` in it.
 
 ## What it does
 
-- creates the kind cluster `rancher-cluster` (same pinned node image as `dev-cluster`) with host port 8081 mapped to node port 80 and host port 8443 mapped to node port 443, both on 127.0.0.1;
-- installs Traefik 43.0.0 as the default ingress class, listening on the node ports 80 and 443;
+- creates the kind cluster `rancher-cluster` with the same pinned node image as `dev-cluster`, without host port mappings;
+- names Rancher `rancher.<node-ip>.sslip.io`, where `<node-ip>` is the node address on the `kind` Docker network read after the cluster is created; sslip.io resolves that name to the address, so it works from the host and from `dev-cluster` pods on the standard port 443;
+- installs Traefik 43.0.0 as the default ingress class on the node ports 80 and 443;
 - installs cert-manager v1.21.3 with its CRDs;
-- installs Rancher 2.16.0 with one replica and the hostname `rancher.localhost`, using Rancher's own self-signed certificate;
-- generates a 24-character admin password with the `random` provider and keeps it only in the local state;
-- writes the cluster kubeconfig to `rancher/rancher-cluster-config`, which is ignored by git.
+- installs Rancher 2.16.0 with one replica and Rancher's own self-signed certificate;
+- waits for `rancher-webhook`, which Rancher installs in the background, before calling the Rancher API;
+- sets the admin password to a generated 24-character value with `rancher2_bootstrap`; the value stays in the local state;
+- registers `dev-cluster` as an imported cluster and installs the Rancher agent into it through `kubectl apply`; the agent pins Rancher's CA by checksum;
+- removes the agent namespaces from `dev-cluster` after the cluster is removed from Rancher on destroy;
+- writes the kubeconfig of `rancher-cluster` to `rancher/rancher-cluster-config`, which git ignores.
 
 ## Architecture
 
 | Resource | Purpose |
 |----------|---------|
-| `kind_cluster.this` | cluster and host port mappings |
-| `helm_release.traefik` | ingress controller on node ports 80 and 443 |
-| `helm_release.cert_manager` | certificate manager required by the Rancher chart |
-| `helm_release.rancher` | Rancher server |
-| `random_password.bootstrap` | initial admin password |
+| `kind_cluster.this` | Rancher cluster |
+| `data.external.node` | node IP for the hostname, through `scripts/node-ip.sh` |
+| `helm_release.traefik`, `helm_release.cert_manager`, `helm_release.rancher` | ingress, certificates, Rancher |
+| `terraform_data.wait_webhook` | waits for `rancher-webhook`, through `scripts/wait-webhook.sh` |
+| `rancher2_bootstrap.admin` | admin password and API token |
+| `rancher2_cluster.dev` | `dev-cluster` entry in Rancher |
+| `terraform_data.dev_agent` | polls the registration token and installs the agent, through `scripts/install-agent.sh` |
+| `terraform_data.dev_agent_cleanup` | deletes the agent namespaces on destroy |
 
 | Variable | Default |
 |----------|---------|
 | `cluster_name` | `rancher-cluster` |
-| `hostname` | `rancher.localhost` |
-| `rancher_version` | `2.16.0` |
-| `cert_manager_version` | `v1.21.3` |
-| `traefik_version` | `43.0.0` |
-| `host_http_port`, `host_https_port` | `8081`, `8443` |
+| `rancher_version`, `cert_manager_version`, `traefik_version` | `2.16.0`, `v1.21.3`, `43.0.0` |
+| `register_dev_cluster` | `true` |
+| `dev_cluster_name` | `dev-cluster` |
+| `dev_kubeconfig_path` | `../dev-cluster-config` |
+
+Providers: kind 0.13.0, helm 3.3.0, random 3.9.1, external 2.4.2, rancher2 15.3.0.
 
 ## Prerequisites
 
-- Docker with a running daemon, Terraform 1.9 or later, kubectl;
-- host ports 8081 and 8443 free;
-- about 3.3 GiB of free memory for the node, measured with `docker stats` after install;
+- the parent stack applied, so `dev-cluster` and `../dev-cluster-config` exist;
+- Docker, Terraform 1.9 or later, kubectl, curl and Python 3;
+- DNS that resolves `*.sslip.io` to private addresses; check with `getent hosts rancher.172.18.0.3.sslip.io`;
+- about 3.3 GiB of free memory for the Rancher node, measured with `docker stats`;
 - internet access to the Rancher, Jetstack and Traefik chart repositories.
 
 ## Running it
@@ -43,44 +52,43 @@ Terraform stack that runs the community edition of Rancher on its own local kind
 
 ```bash
 cd rancher
-terraform init
-terraform apply
+make up
 ```
 
-- takes about 5 minutes the first time;
-- the apply ends with the URL `https://rancher.localhost:8443`.
+- the apply ends with `url = "https://rancher.<node-ip>.sslip.io"` and `dev_cluster_id`.
 
 2. Read the admin password.
 
 ```bash
-terraform output -raw bootstrap_password
+make password
 ```
 
-- the user name is `admin`;
-- Rancher asks you to set a new password at the first login.
+- the user name is `admin`.
 
-3. Open `https://rancher.localhost:8443` and accept the self-signed certificate warning.
+3. Open the URL from step 1 and accept the self-signed certificate warning.
 
-4. Inspect the cluster with kubectl.
+- `dev-cluster` appears under Cluster Management as `Active` once the agent connects.
+
+4. Inspect either cluster with kubectl.
 
 ```bash
 KUBECONFIG=$PWD/rancher-cluster-config kubectl get pods -A
+KUBECONFIG=../dev-cluster-config kubectl -n cattle-system get pods
 ```
-
-- Rancher keeps installing its system charts for a few minutes after the apply; `helm-operation` pods in `cattle-system` are expected during that time.
 
 ## Rollback
 
 ```bash
-terraform destroy
+make down
 ```
 
-- removes the cluster and the generated password from the state;
-- the `dev-cluster` stack in the parent folder is not affected.
+- removes `dev-cluster` from Rancher, deletes the agent namespaces in `dev-cluster` and deletes `rancher-cluster`;
+- drops the Helm releases from the state instead of uninstalling them, because the Rancher chart's post-delete job fails on kind; a plain `terraform destroy` stops at that job;
+- the version service in `dev-cluster` keeps running.
 
 ## Limitations
 
-- host port 80 is not used, so the URL carries the port 8443; Rancher builds some links from the hostname alone, and pages that depend on those links can fail;
+- the node IP can change when Docker restarts the containers; run `make up` again, which renames Rancher, but the registered agent then points to the old name until it is re-registered with `make down` and `make up`;
 - the certificate is self-signed;
-- the generated password is stored in the local state file, which is not committed;
-- Rancher is not connected to `dev-cluster`; registering it needs a hostname that the `dev-cluster` pods can resolve, which `rancher.localhost` is not.
+- the admin password and token are stored in the local state file, which is not committed;
+- provider rancher2 15.3.0 is listed for an earlier Rancher minor version than 2.16; only the bootstrap and imported cluster resources are used.

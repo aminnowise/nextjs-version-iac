@@ -1,3 +1,4 @@
+# No host port mappings: the host and the dev-cluster nodes reach this node directly on the kind Docker network.
 resource "kind_cluster" "this" {
   name            = var.cluster_name
   node_image      = var.node_image
@@ -10,20 +11,19 @@ resource "kind_cluster" "this" {
 
     node {
       role = "control-plane"
-
-      extra_port_mappings {
-        container_port = 80
-        host_port      = var.host_http_port
-        listen_address = "127.0.0.1"
-      }
-
-      extra_port_mappings {
-        container_port = 443
-        host_port      = var.host_https_port
-        listen_address = "127.0.0.1"
-      }
     }
   }
+}
+
+data "external" "node" {
+  program    = ["${path.module}/scripts/node-ip.sh", "${var.cluster_name}-control-plane"]
+  depends_on = [kind_cluster.this]
+}
+
+locals {
+  # sslip.io resolves rancher.<ip>.sslip.io to <ip>, so one name works from the host and from other clusters.
+  hostname = "rancher.${data.external.node.result.ip}.sslip.io"
+  api_url  = "https://${local.hostname}"
 }
 
 provider "helm" {
@@ -35,8 +35,12 @@ provider "helm" {
   }
 }
 
-# The password is generated once and lives only in the local state.
 resource "random_password" "bootstrap" {
+  length  = 24
+  special = false
+}
+
+resource "random_password" "admin" {
   length  = 24
   special = false
 }
@@ -59,8 +63,6 @@ resource "helm_release" "traefik" {
     }
     service = { spec = { type = "ClusterIP" } }
   })]
-
-  depends_on = [kind_cluster.this]
 }
 
 resource "helm_release" "cert_manager" {
@@ -76,8 +78,6 @@ resource "helm_release" "cert_manager" {
   values = [yamlencode({
     crds = { enabled = true }
   })]
-
-  depends_on = [kind_cluster.this]
 }
 
 resource "helm_release" "rancher" {
@@ -91,10 +91,94 @@ resource "helm_release" "rancher" {
   timeout          = 900
 
   values = [yamlencode({
-    hostname          = var.hostname
+    hostname          = local.hostname
     replicas          = 1
     bootstrapPassword = random_password.bootstrap.result
   })]
 
   depends_on = [helm_release.traefik, helm_release.cert_manager]
+}
+
+resource "terraform_data" "wait_webhook" {
+  triggers_replace = [helm_release.rancher.id, kind_cluster.this.id]
+
+  provisioner "local-exec" {
+    command = "${path.module}/scripts/wait-webhook.sh"
+
+    environment = {
+      KUBECONFIG_PATH = abspath(kind_cluster.this.kubeconfig_path)
+    }
+  }
+}
+
+# Rancher signs its own certificate, so the provider skips verification. The agent pins the CA by checksum instead.
+provider "rancher2" {
+  alias     = "bootstrap"
+  api_url   = local.api_url
+  insecure  = true
+  bootstrap = true
+  timeout   = "600s"
+}
+
+resource "rancher2_bootstrap" "admin" {
+  provider         = rancher2.bootstrap
+  initial_password = random_password.bootstrap.result
+  password         = random_password.admin.result
+  token_ttl        = 0
+
+  depends_on = [terraform_data.wait_webhook]
+}
+
+provider "rancher2" {
+  api_url   = local.api_url
+  token_key = rancher2_bootstrap.admin.token
+  insecure  = true
+  timeout   = "600s"
+}
+
+# Destroyed after rancher2_cluster.dev, so Rancher can still reach the agent while it removes the cluster.
+resource "terraform_data" "dev_agent_cleanup" {
+  count = var.register_dev_cluster ? 1 : 0
+
+  input = {
+    kubeconfig = abspath(var.dev_kubeconfig_path)
+  }
+
+  provisioner "local-exec" {
+    when       = destroy
+    on_failure = continue
+    command    = "kubectl --kubeconfig \"$KUBECONFIG_PATH\" delete namespace cattle-system cattle-fleet-system cattle-impersonation-system --ignore-not-found --wait=false"
+
+    environment = {
+      KUBECONFIG_PATH = self.input.kubeconfig
+    }
+  }
+}
+
+resource "rancher2_cluster" "dev" {
+  count       = var.register_dev_cluster ? 1 : 0
+  name        = var.dev_cluster_name
+  description = "Local kind cluster that runs the version service"
+
+  depends_on = [terraform_data.dev_agent_cleanup]
+}
+
+resource "terraform_data" "dev_agent" {
+  count = var.register_dev_cluster ? 1 : 0
+
+  input = {
+    kubeconfig = abspath(var.dev_kubeconfig_path)
+    cluster_id = rancher2_cluster.dev[0].id
+  }
+
+  provisioner "local-exec" {
+    command = "${path.module}/scripts/install-agent.sh"
+
+    environment = {
+      RANCHER_URL     = local.api_url
+      RANCHER_TOKEN   = rancher2_bootstrap.admin.token
+      CLUSTER_ID      = self.input.cluster_id
+      KUBECONFIG_PATH = self.input.kubeconfig
+    }
+  }
 }

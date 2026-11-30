@@ -96,8 +96,8 @@ make down
 
 ## Related stack
 
-- `rancher/` runs Rancher on a separate kind cluster with its own state; see `rancher/README.md`;
-- it does not change the resources described above.
+- `rancher/` runs Rancher on a separate kind cluster with its own state and registers this cluster in it; see `rancher/README.md`;
+- the registration adds the Rancher agent in the `cattle-system` namespace; the resources described above are not changed.
 
 ## Limitations
 
