@@ -58,7 +58,7 @@ make chart-repo
 ```
 
 - packages `nextjs-version-0.0.1.tgz`, writes `index.yaml` and serves them on `http://localhost:8879`;
-- to use the published repository instead, skip this step and pass `-var chart_repository=https://<owner>.github.io/nextjs-version-chart`.
+- to use the published repository instead, skip this step and pass `-var chart_repository=https://aminnowise.github.io/nextjs-version-chart`.
 
 3. Deploy.
 
