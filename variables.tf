@@ -35,9 +35,9 @@ variable "chart_version" {
 }
 
 variable "chart_repository" {
-  description = "Helm repository URL. The default is the published repository; use http://localhost:8879 for the local one."
+  description = "Helm repository URL. Use http://localhost:8879 with make chart-repo for an unpublished chart."
   type        = string
-  default     = "http://localhost:8879"
+  default     = "https://aminnowise.github.io/nextjs-version-chart"
 }
 
 variable "image_repository" {

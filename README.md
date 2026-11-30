@@ -29,7 +29,7 @@ Provider versions: kind 0.13.0, helm 3.3.0, kubernetes 3.6.0. State is local (`t
 | `release_name` | `nextjs-version` |
 | `chart_name` | `nextjs-version` |
 | `chart_version` | `0.0.1` |
-| `chart_repository` | `http://localhost:8879` |
+| `chart_repository` | `https://aminnowise.github.io/nextjs-version-chart` |
 | `image_repository`, `image_tag` | `nextjs-version-app`, `0.1.0` |
 | `host_port`, `node_port` | `8080`, `30080` |
 
@@ -51,14 +51,14 @@ make image
 
 - produces the local image `nextjs-version-app:0.1.0`.
 
-2. Serve the chart as a local Helm repository, in a second terminal.
+2. Optional: serve the chart as a local Helm repository, in a second terminal. Skip this to use the published repository.
 
 ```bash
 make chart-repo
 ```
 
 - packages `nextjs-version-0.0.1.tgz`, writes `index.yaml` and serves them on `http://localhost:8879`;
-- to use the published repository instead, skip this step and pass `-var chart_repository=https://aminnowise.github.io/nextjs-version-chart`.
+- then run `make up` with `-var chart_repository=http://localhost:8879`, for example `terraform apply -var chart_repository=http://localhost:8879`.
 
 3. Deploy.
 
@@ -91,5 +91,5 @@ make down
 ## Limitations
 
 - a snap-packaged Docker cannot read `/tmp`, so the image load uses `.kind-tmp/` inside this directory as its temporary folder;
-- the chart repository must be reachable at `chart_repository` during `make up`;
+- the Helm repository at `chart_repository` must be reachable during `make up`;
 - the cluster is single-node and local only.
