@@ -78,3 +78,23 @@ resource "helm_release" "app" {
 
   depends_on = [terraform_data.load_image]
 }
+
+# kind kubelets serve a self-signed certificate, so metrics-server must skip its verification.
+resource "helm_release" "metrics_server" {
+  count = var.enable_metrics_server ? 1 : 0
+
+  name       = "metrics-server"
+  namespace  = "kube-system"
+  repository = "https://kubernetes-sigs.github.io/metrics-server/"
+  chart      = "metrics-server"
+  version    = var.metrics_server_version
+
+  wait    = true
+  timeout = 300
+
+  values = [yamlencode({
+    args = ["--kubelet-insecure-tls"]
+  })]
+
+  depends_on = [kind_cluster.this]
+}

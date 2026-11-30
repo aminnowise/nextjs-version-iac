@@ -63,3 +63,15 @@ variable "node_port" {
   type        = number
   default     = 30080
 }
+
+variable "enable_metrics_server" {
+  description = "Install metrics-server so kubectl top and cluster UIs can show CPU and memory."
+  type        = bool
+  default     = true
+}
+
+variable "metrics_server_version" {
+  description = "metrics-server chart version."
+  type        = string
+  default     = "3.14.0"
+}

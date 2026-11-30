@@ -8,7 +8,8 @@ Terraform project that creates a local kind cluster, the namespace `dev`, and in
 - loads the local image `nextjs-version-app:0.1.0` into the cluster node;
 - creates the namespace `dev`;
 - installs release `nextjs-version` from the Helm repository at `chart_repository`, pinned to chart version `0.0.1`, as a `NodePort` service on 30080;
-- waits for the release to become ready before finishing;
+- installs metrics-server (chart 3.14.0) into `kube-system` with `--kubelet-insecure-tls`, so `kubectl top` and cluster UIs show CPU and memory; set `enable_metrics_server=false` to skip it;
+- waits for the releases to become ready before finishing;
 - reports no changes on a second apply.
 
 ## Architecture
@@ -19,6 +20,7 @@ Terraform project that creates a local kind cluster, the namespace `dev`, and in
 | `terraform_data.load_image` | `kind load docker-image`, reruns when the cluster or image changes |
 | `kubernetes_namespace_v1.this` | namespace `dev` |
 | `helm_release.app` | the chart release |
+| `helm_release.metrics_server` | metrics-server, created when `enable_metrics_server` is true |
 
 Provider versions: kind 0.13.0, helm 3.3.0, kubernetes 3.6.0. State is local (`terraform.tfstate`) and not committed.
 
@@ -32,6 +34,8 @@ Provider versions: kind 0.13.0, helm 3.3.0, kubernetes 3.6.0. State is local (`t
 | `chart_repository` | `https://aminnowise.github.io/nextjs-version-chart` |
 | `image_repository`, `image_tag` | `nextjs-version-app`, `0.1.0` |
 | `host_port`, `node_port` | `8080`, `30080` |
+| `enable_metrics_server` | `true` |
+| `metrics_server_version` | `3.14.0` |
 
 ## Prerequisites
 
@@ -74,9 +78,11 @@ make up
 ```bash
 make test
 kubectl --context kind-dev-cluster -n dev get pods
+kubectl --context kind-dev-cluster top nodes
 ```
 
 - expect `"chart":{"name":"nextjs-version","version":"0.0.1"}`;
+- `top nodes` prints CPU and memory a minute or so after the first apply;
 - the first request right after apply can fail with a reset connection for a few seconds; `make test` retries.
 
 ## Rollback
@@ -92,4 +98,6 @@ make down
 
 - a snap-packaged Docker cannot read `/tmp`, so the image load uses `.kind-tmp/` inside this directory as its temporary folder;
 - the Helm repository at `chart_repository` must be reachable during `make up`;
+- metrics-server skips kubelet certificate verification, which is acceptable only on a local kind cluster;
+- the metrics-server chart is fetched from its own public Helm repository during `make up`;
 - the cluster is single-node and local only.
