@@ -94,6 +94,11 @@ make down
 - removes the release, the namespace and the cluster;
 - stop the `make chart-repo` terminal with Ctrl+C.
 
+## Related stack
+
+- `rancher/` runs Rancher on a separate kind cluster with its own state; see `rancher/README.md`;
+- it does not change the resources described above.
+
 ## Limitations
 
 - a snap-packaged Docker cannot read `/tmp`, so the image load uses `.kind-tmp/` inside this directory as its temporary folder;
