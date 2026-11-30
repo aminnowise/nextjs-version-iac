@@ -1,0 +1,7 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+.local-chart-repo/
+crash.log
+.kind-tmp/
+dev-cluster-config
